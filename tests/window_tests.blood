@@ -27,7 +27,7 @@ test "every cell of the window asks for what it says" {
         let window = ui.Window.open(WINDOW_WIDTH, WINDOW_HEIGHT, "", .Dark, ui.SurfaceMode.Headless {})
         let scene = ui.Scene.new<Msg>(WINDOW_WIDTH, WINDOW_HEIGHT)
         show(mut scene, mut window, app)
-        for (key, action) in [("awake", Action.Toggle), ("lock", Action.Lock)] {
+        for (key, action) in [("awake", Action.Toggle), ("lock", Action.Lock), ("login", Action.Login)] {
             let .Some(at) = cell_at(scene, [key.clone()]) else { assert false; return }
             press(mut scene, mut app, at.x + at.w - 40.0, at.y + at.h / 2.0)
             assert app.asked.len() == 1 && app.asked[0] == action
@@ -81,7 +81,7 @@ test "the title bar moves and closes the window only where the desktop leaves th
 }
 
 test "what the menu and the window ask for is done once, and the choices are saved" {
-    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Test } {
+    provide { std.os.Libc, std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Test } {
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set("XDG_CONFIG_HOME", "/home/me/.config")
         let app = App {}
@@ -93,8 +93,8 @@ test "what the menu and the window ask for is done once, and the choices are sav
         assert load_settings().is_timed && !load_settings().is_locking
         assert !answer(mut app, NOTHING) && app.session.is_on
         // Opening the app again, and its line in the menu.
-        assert answer(mut app, OPENED) && answer(mut app, 11) && !app.is_quitting
-        assert !answer(mut app, 12) && app.is_quitting
+        assert answer(mut app, OPENED) && answer(mut app, 12) && !app.is_quitting
+        assert !answer(mut app, 13) && app.is_quitting
     }
 }
 

@@ -24,6 +24,8 @@ enum Action {
     Lock
     /// The charge in percent that turns it off, or 0 for none.
     Cutoff(i32)
+    /// Whether Hemowake starts when the user signs in.
+    Login
     /// Shows the window.
     Open
     Quit
@@ -32,6 +34,7 @@ enum Action {
 @derive(Copy)
 struct Session {
     settings: Settings = Settings {}
+    is_at_login: bool = false
     is_on: bool = false
     /// When it turns off, in milliseconds of the system clock.
     ends_at: Option<i64> = .None
@@ -61,7 +64,7 @@ fn Session.refuse(mut s: Session) {
     s.is_refused = true
 }
 
-/// Does what was chosen, apart from `Open` and `Quit`.
+/// Does what was chosen, apart from what needs more than the session.
 fn Session.choose(mut s: Session, action: Action, now: i64) {
     match action {
         .Toggle => if s.is_on { s.turn_off() } else { s.turn_on(now) }
@@ -76,7 +79,7 @@ fn Session.choose(mut s: Session, action: Action, now: i64) {
         }
         .Lock => { s.settings.is_locking = !s.settings.is_locking }
         .Cutoff(percent) => { s.settings.cutoff = percent }
-        .Open | .Quit => {}
+        .Login | .Open | .Quit => {}
     }
 }
 

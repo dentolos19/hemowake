@@ -7,6 +7,9 @@ const GUARD_COMMAND: str = "guard"
 const LINUX_REST_MS: u64 = 50
 const MAC_REST_MS: u64 = 500
 
+/// How long the tray can take to load after the user signs in.
+const TRAY_DELAY_MS: i64 = 10000
+
 fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1000000 }
 
 /// Brings the system and the tray in line with the session.
@@ -18,7 +21,7 @@ fn refresh(mut app: App) needs { PowerSys, TraySys, std.sys.Clock } {
 }
 
 /// Does what was asked for in the window or the tray. Returns whether the window should show.
-fn answer(mut app: App, code: i32) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+fn answer(mut app: App, code: i32) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     if code >= 0 {
         // The same menu that the tray shows, because only `refresh` changes either.
         let items = app.session.menu(app.until)
@@ -29,6 +32,14 @@ fn answer(mut app: App, code: i32) -> bool needs { std.sys.Clock, std.sys.Env, s
         match action {
             .Open => { is_opening = true }
             .Quit => { app.is_quitting = true }
+            .Login => {
+                app.notice = ""
+                try { start_at_login(!app.session.is_at_login)? } catch {
+                    Failed { message } => { app.notice = message }
+                    std.sys.IoError { .. } => { app.notice = "Your system did not allow that." }
+                }
+                app.session.is_at_login = starts_at_login()
+            }
             _ => {
                 app.session.choose(action, now_ms())
                 app.notice = ""
@@ -40,7 +51,7 @@ fn answer(mut app: App, code: i32) -> bool needs { std.sys.Clock, std.sys.Env, s
 }
 
 /// Shows the window until the user closes it or quits. Only then it takes memory and the graphics card.
-fn run_window(mut app: App) needs { PowerSys, TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+fn run_window(mut app: App) needs { PowerSys, TraySys, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
     app.is_closing = false
     let window = ui.Window.open(WINDOW_WIDTH, WINDOW_HEIGHT, "Hemowake", .Dark, .Standard {
         unified_toolbar: std.os.target() is .MacOs, min_w_pt: MIN_WIDTH, min_h_pt: WINDOW_HEIGHT,
@@ -97,14 +108,28 @@ fn turn(mut window: ui.Window, wait_ms: u64, mut scene: ui.Scene<Msg>, mut app: 
     is_open
 }
 
-fn run() needs { PowerSys, TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
-    let app = App { session: Session { settings: load_settings() } }
+/// Waits for the tray when the system started Hemowake. Returns whether to go on without the window.
+fn finds_tray(mut app: App) -> bool needs { PowerSys, TraySys, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let waited = std.time.Timer.start()
+    while !app.has_tray {
+        let rest = TRAY_DELAY_MS - waited.elapsed_ms().to_i64()
+        if rest <= 0 { return false }
+        let is_opening = answer(mut app, TraySys.wait(rest.to_i32()))
+        refresh(mut app)
+        if is_opening { return false }
+    }
+    true
+}
+
+fn run(is_in_tray: bool) needs { PowerSys, TraySys, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    let app = App { session: Session { settings: load_settings(), is_at_login: starts_at_login() } }
     refresh(mut app)
+    let is_opening = !is_in_tray || !finds_tray(mut app)
     while !app.is_quitting {
-        run_window(mut app)
+        if is_opening { run_window(mut app) }
         // Without a tray, nothing else would lead back to the app.
         if !app.has_tray { break }
-        let is_opening = false
+        is_opening = false
         // It goes on when the tray goes away later, because GNOME takes it away while the screen is locked.
         while !app.is_quitting && !is_opening {
             is_opening = answer(mut app, TraySys.wait(app.session.wait_ms(now_ms())))
@@ -116,11 +141,11 @@ fn run() needs { PowerSys, TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
-    provide { PowerSys, TraySys, ui.WindowHost } {
+    provide { PowerSys, TraySys, std.os.Libc, ui.WindowHost } {
         if !args.is_empty() && args[0] == GUARD_COMMAND { PowerSys.guard(); return 0 }
         let opened = TraySys.open()
         if opened == HAS_NO_DESKTOP { std.sys.Stdio.eprintln("Hemowake needs a desktop."); return 1 }
-        if opened != IS_RUNNING { run() }
+        if opened != IS_RUNNING { run(!args.is_empty() && args[0] == TRAY_COMMAND) }
     }
     0
 }

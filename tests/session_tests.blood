@@ -84,7 +84,7 @@ test "the menu shows what is chosen" {
     let s = Session {}
     let menu = lines(s, "")
     assert menu[0] == "0oKeep Awake" && menu[1] == "0oTurn Off After 1 Hour" && menu[2] == "0-" && menu[3] == "0xLock When Lid Closes"
-    assert menu[4] == "0 Turn Off at Low Battery" && menu[7] == "1x10%" && menu[11] == "0 Show Hemowake" && menu[12] == "0 Quit Hemowake"
+    assert menu[4] == "0 Turn Off at Low Battery" && menu[7] == "1x10%" && menu[10] == "0oStart at Sign-In" && menu[12] == "0 Show Hemowake" && menu[13] == "0 Quit Hemowake"
     s.choose(.Time(90), 0)
     s.choose(.Toggle, 0)
     s.choose(.Lock, 0)

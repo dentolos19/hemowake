@@ -5,7 +5,7 @@ The look of [Snapfang](https://github.com/dentolos19/snapfang), a camera viewfin
 ## Layout
 
 - **Bar**: The name, and on the right a message when something went wrong. macOS draws its window buttons over it, so it is 52 points high. Linux keeps its own title bar above it, unless the desktop draws none, as GNOME does on Wayland. There the bar moves the window and has Minimize and Close.
-- **Deck**: One card between the corners of a viewfinder, on a dotted background. From top to bottom it has the main switch, the timer, the low battery, and the lock.
+- **Deck**: One card between the corners of a viewfinder, on a dotted background. From top to bottom it has the main switch, the timer, the low battery, the lock, and the start at sign-in.
 - **Tip**: One line below the deck that says what closing the window does.
 
 The corners and the drop turn red while the computer stays awake, so the state shows from across the room.
@@ -21,7 +21,7 @@ A red drop with an open eye, on the color of the bar.
 ## Tray
 
 - The icon is the drop without the eye, as an outline while off and full while on. It takes the color of the menu bar on macOS. Linux shows it on hover in words as well.
-- The menu has the switch with the time it ends, the timer, the lock, the low battery, Show Hemowake, and Quit Hemowake. It uses Title Case, and the window uses sentence case.
+- The menu has the switch with the time it ends, the timer, the lock, the low battery, the start at sign-in, Show Hemowake, and Quit Hemowake. It uses Title Case, and the window uses sentence case.
 
 ## Behavior
 

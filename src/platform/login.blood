@@ -1,0 +1,74 @@
+/// Starts Hemowake in the tray when the user signs in, the way each system does it.
+namespace hemowake
+
+/// The argument that starts Hemowake without its window.
+const TRAY_COMMAND: str = "tray"
+
+/// What to tell the user when something did not work.
+struct Failed { message: str }
+
+/// Where the system looks for what to start.
+fn login_file(os: std.os.Os) -> str needs { std.sys.Env } fails { Failed } {
+    let folder = if os is .MacOs { std.sys.home_dir() } else { std.sys.config_dir() }
+    let .Some(folder) = folder else { fail Failed { message: "The folder for apps that start by themselves could not be found." } }
+    std.path.join(folder, if os is .MacOs { "Library/LaunchAgents/me.dennise.hemowake.plist" } else { "autostart/hemowake.desktop" })
+}
+
+/// What that file says.
+fn login_entry(os: std.os.Os, program: str) -> str {
+    if os is .MacOs {
+        let path = program.replace("&", "&amp;").replace("<", "&lt;")
+        return """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+              <key>Label</key>
+              <string>me.dennise.hemowake</string>
+              <key>AssociatedBundleIdentifiers</key>
+              <string>me.dennise.hemowake</string>
+              <key>ProgramArguments</key>
+              <array>
+                <string>$path</string>
+                <string>$TRAY_COMMAND</string>
+              </array>
+              <key>ProcessType</key>
+              <string>Interactive</string>
+              <key>RunAtLoad</key>
+              <true/>
+            </dict>
+            </plist>
+
+            """
+    }
+    "[Desktop Entry]\nType=Application\nName=Hemowake\nExec=${entry_path(program)} $TRAY_COMMAND\n"
+}
+
+/// A path as the commands in desktop files have it.
+fn entry_path(program: str) -> str {
+    // Linux adds this once an update replaced the file of the running app.
+    let path = std.text.strip_suffix(program, " (deleted)") ?? program.clone()
+    // Once for the quotes around the path, and once more for the file.
+    for mark in ["\\", "\"", "`", "$$"] { path = path.replace(mark, "\\$mark") }
+    "\"${path.replace("\\", "\\\\").replace("%", "%%")}\""
+}
+
+/// Whether the system starts Hemowake. The file is the only record, because the user can remove it in the system too.
+fn starts_at_login() -> bool needs { std.sys.Env, std.sys.Fs } {
+    try { std.sys.Fs.exists(login_file(std.os.target())?)? } catch { Failed { .. } | std.sys.IoError { .. } => false }
+}
+
+/// Makes the system start this Hemowake when the user signs in, or stop doing so.
+fn start_at_login(is_on: bool) needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let os = std.os.target()
+    let path = login_file(os)?
+    if !is_on {
+        if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        return
+    }
+    let program = try { std.os.self_path()? } catch { std.os.Errno { .. } => fail Failed { message: "Hemowake could not find its own file." } }
+    // macOS runs a downloaded app from a copy that is gone later, until the user moves it.
+    if program.contains("/AppTranslocation/") { fail Failed { message: "Move Hemowake to the Applications folder first." } }
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
+    std.sys.Fs.write_atomic(path, login_entry(os, program))?
+}

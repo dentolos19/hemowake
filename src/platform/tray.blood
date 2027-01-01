@@ -67,6 +67,7 @@ fn Session.menu(s: Session, until: str) -> Vec<Item> {
     for (label, percent) in CUTOFFS {
         items.push(Item { label: label.clone(), mark: switch_mark(s.settings.cutoff == percent), action: .Some(.Cutoff(percent)), is_nested: true })
     }
+    items.push(Item { label: "Start at Sign-In", mark: switch_mark(s.is_at_login), action: .Some(.Login) })
     items.push(Item { mark: .Separator })
     items.push(Item { label: "Show Hemowake", action: .Some(.Open) })
     items.push(Item { label: "Quit Hemowake", action: .Some(.Quit) })

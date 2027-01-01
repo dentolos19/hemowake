@@ -18,6 +18,7 @@ Hemowake keeps your computer awake on macOS and Linux, even with the lid closed.
 - **Low Battery**: Turns itself off before the battery is empty.
 - **Lock**: Locks the screen when you close the lid, if you want that.
 - **Tray Icon**: Turn it on or off from the menu bar.
+- **Start at Sign-In**: Have it ready in the menu bar when you sign in, if you want that.
 
 ## Installation
 

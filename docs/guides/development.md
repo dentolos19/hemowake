@@ -15,6 +15,14 @@ Build a standalone `hemowake` binary.
 just build
 ```
 
+## Starting in the Tray
+
+The system runs this at sign-in. It shows no window unless there is no tray after ten seconds.
+
+```sh
+./hemowake tray
+```
+
 ## Checking What It Holds
 
 On macOS, the first command lists what keeps the Mac awake, and the second shows each change of the lid. The lid is held after `0->2` and let go after `2->0`.

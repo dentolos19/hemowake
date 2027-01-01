@@ -1,0 +1,31 @@
+namespace hemowake
+
+test "the system starts the tray at sign-in, whatever the path of the app" {
+    assert login_entry(.MacOs, "/Apps & <Tools>/hemowake").contains("<string>/Apps &amp; &lt;Tools>/hemowake</string>\n    <string>tray</string>")
+    assert login_entry(.Linux, "/my apps/100%/a$$b/hemowake").ends_with("\nExec=\"/my apps/100%%/a\\\\$$b/hemowake\" tray\n")
+    assert entry_path("/usr/bin/hemowake (deleted)") == "\"/usr/bin/hemowake\""
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/home/me/.config")
+        assert login_file(.MacOs)? == "/home/me/Library/LaunchAgents/me.dennise.hemowake.plist"
+        assert login_file(.Linux)? == "/home/me/.config/autostart/hemowake.desktop"
+    }
+}
+
+test "the switch for sign-in follows the file, and says when that did not work" {
+    provide { std.os.Libc, std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Test } {
+        let app = App {}
+        // No home folder.
+        app.asked.push(.Login)
+        let _ = answer(mut app, NOTHING)
+        assert !app.session.is_at_login && app.notice.contains("could not be found")
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/home/me/.config")
+        app.asked.push(.Login)
+        let _ = answer(mut app, NOTHING)
+        assert app.session.is_at_login && starts_at_login() && app.notice.is_empty()
+        app.asked.push(.Login)
+        let _ = answer(mut app, NOTHING)
+        assert !app.session.is_at_login && !starts_at_login()
+    }
+}
