@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>me.dennise.hemowake</id>
+  <name>Hemowake</name>
+  <summary>Keep the computer awake, also with the lid closed</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="me.dennise">
+    <name>dentolos19</name>
+  </developer>
+  <description>
+    <p>Hemowake keeps the computer awake, also with the lid closed. It stays in the tray with one switch, a timer, and a limit for the battery.</p>
+  </description>
+  <launchable type="desktop-id">hemowake.desktop</launchable>
+  <url type="homepage">https://github.com/dentolos19/hemowake</url>
+  <url type="bugtracker">https://github.com/dentolos19/hemowake/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

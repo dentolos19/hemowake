@@ -1,0 +1,20 @@
+# shellcheck shell=bash disable=SC2034,SC2154
+# Run through scripts/publishing.py, which sets the variables.
+pkgname=hemowake
+pkgver=$VERSION
+pkgrel=$RELEASE
+pkgdesc="Keep the computer awake, also with the lid closed"
+arch=(x86_64)
+url="https://github.com/dentolos19/hemowake"
+license=(MIT)
+options=(!debug !strip)
+depends=(dbus fontconfig freetype2 gcc-libs glibc harfbuzz libxcb libxkbcommon vulkan-icd-loader wayland)
+optdepends=(
+    "gnome-shell-extension-appindicator: show the tray icon on GNOME"
+    "upower: turn off at a low battery"
+    "vulkan-driver: draw the window"
+)
+
+package() {
+    cp -a "$STAGE/." "$pkgdir"
+}

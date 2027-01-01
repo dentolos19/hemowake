@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hemowake
+GenericName=Sleep Blocker
+Comment=Keep the computer awake, also with the lid closed
+Exec=hemowake
+Icon=hemowake
+Terminal=false
+Categories=Utility;
+Keywords=awake;battery;caffeine;lid;sleep;
+StartupWMClass=hemowake
