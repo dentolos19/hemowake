@@ -103,12 +103,13 @@ fn run() needs { PowerSys, TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.
     while !app.is_quitting {
         run_window(mut app)
         // Without a tray, nothing else would lead back to the app.
-        while !app.is_quitting && app.has_tray {
-            let is_opening = answer(mut app, TraySys.wait(app.session.wait_ms(now_ms())))
-            refresh(mut app)
-            if is_opening { break }
-        }
         if !app.has_tray { break }
+        let is_opening = false
+        // It goes on when the tray goes away later, because GNOME takes it away while the screen is locked.
+        while !app.is_quitting && !is_opening {
+            is_opening = answer(mut app, TraySys.wait(app.session.wait_ms(now_ms())))
+            refresh(mut app)
+        }
     }
     let _ = PowerSys.hold(HOLD_NOTHING)
 }

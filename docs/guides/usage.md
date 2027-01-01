@@ -17,7 +17,7 @@ With another display connected, closing the lid neither locks nor turns off anyt
 
 ## Linux Desktops
 
-- **GNOME**: Shows the tray icon only with the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/), which Ubuntu comes with. On Fedora, run `sudo dnf install gnome-shell-extension-appindicator`, sign out and in again, and turn it on in the Extensions app. Without it, Hemowake ends when you close its window.
+- **GNOME**: Shows the tray icon only with the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/), which Ubuntu comes with. On Fedora, run `sudo dnf install gnome-shell-extension-appindicator`, sign out and in again, and turn it on in the Extensions app. Without it, Hemowake ends when you close its window. GNOME hides the icon while the screen is locked, and Hemowake goes on.
 - **KDE Plasma**: Shows the tray icon by itself. Staying awake with the lid closed needs systemd 257 or newer, which `systemctl --version` shows.
 - **Others**: Need systemd or elogind, and a tray that supports StatusNotifierItem. The battery needs UPower.
 
