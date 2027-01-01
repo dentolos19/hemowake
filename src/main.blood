@@ -1,0 +1,125 @@
+namespace hemowake
+
+/// Starts the process that cleans up after the app on macOS. Only the app uses it.
+const GUARD_COMMAND: str = "guard"
+
+/// How long the window waits for input. Linux does not end that for the tray.
+const LINUX_REST_MS: u64 = 50
+const MAC_REST_MS: u64 = 500
+
+fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1000000 }
+
+/// Brings the system and the tray in line with the session.
+fn refresh(mut app: App) needs { PowerSys, TraySys, std.sys.Clock } {
+    keep_awake(mut app.session, now_ms())
+    app.until = if app.session.ends_at is .Some(end) { clock_text(end) } else { "" }
+    app.has_tray = TraySys.is_shown() != 0
+    TraySys.set(menu_text(app.session.menu(app.until)), if app.session.is_on { 1 } else { 0 })
+}
+
+/// Does what was asked for in the window or the tray. Returns whether the window should show.
+fn answer(mut app: App, code: i32) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if code >= 0 {
+        // The same menu that the tray shows, because only `refresh` changes either.
+        let items = app.session.menu(app.until)
+        if items.get_view(code.to_u64()) is .Some(item) && item.action is .Some(action) { app.asked.push(action) }
+    }
+    let is_opening = code == OPENED
+    for action in std.mem.take(mut app.asked) {
+        match action {
+            .Open => { is_opening = true }
+            .Quit => { app.is_quitting = true }
+            _ => {
+                app.session.choose(action, now_ms())
+                app.notice = ""
+                save_settings(app.session.settings) catch { std.sys.IoError { .. } => { app.notice = "Your choices could not be saved." } }
+            }
+        }
+    }
+    is_opening
+}
+
+/// Shows the window until the user closes it or quits. Only then it takes memory and the graphics card.
+fn run_window(mut app: App) needs { PowerSys, TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    app.is_closing = false
+    let window = ui.Window.open(WINDOW_WIDTH, WINDOW_HEIGHT, "Hemowake", .Dark, .Standard {
+        unified_toolbar: std.os.target() is .MacOs, min_w_pt: MIN_WIDTH, min_h_pt: WINDOW_HEIGHT,
+    })
+    if !window.is_open() { std.sys.Stdio.eprintln("The window could not be opened."); return }
+    defer window.close()
+    let _ = window.set_dock_icon_visible(true)
+    window.set_visible(true)
+    let scene = ui.Scene.new<Msg>(WINDOW_WIDTH, WINDOW_HEIGHT)
+    let rest_ms = if std.os.target() is .Linux { LINUX_REST_MS } else { MAC_REST_MS }
+    let checked = std.time.Timer.start()
+    while !app.is_closing && !app.is_quitting {
+        let is_going = turn(mut window, if scene.wants_frame() { 12 } else { rest_ms }, mut scene, mut app)
+        if !is_going { break }
+        let code = TraySys.poll()
+        let has_asked = !app.asked.is_empty()
+        if answer(mut app, code) {
+            // Wayland cannot bring back a minimized window, but one that opens is in front.
+            if app.has_own_frame { window.set_visible(false) }
+            window.set_visible(true)
+            scene.invalidate()
+        }
+        if std.mem.replace(mut app.frame_act, .None) is .Some(act) {
+            TraySys.frame_act(act)
+            // The desktop takes over the pointer, and keeps the release to itself.
+            if act == FRAME_MOVE { let _ = window.post_event(ui.engine.EV_UP, 0u32, -1, -1) }
+        }
+        let has_own_frame = TraySys.frame_is_own() != 0
+        if has_own_frame != app.has_own_frame { app.has_own_frame = has_own_frame; scene.invalidate() }
+        let wait_ms = app.session.wait_ms(now_ms())
+        if code != NOTHING || has_asked || wait_ms == 0 || checked.elapsed_ms().to_i64() >= REFRESH_MS {
+            refresh(mut app)
+            checked = std.time.Timer.start()
+            scene.invalidate()
+        }
+    }
+    let _ = window.set_dock_icon_visible(false)
+    app.end_edits()
+    let _ = answer(mut app, NOTHING)
+    refresh(mut app)
+}
+
+/// Draws what changed, then waits up to `wait_ms` for input and handles it. Returns false once the window closes.
+fn turn(mut window: ui.Window, wait_ms: u64, mut scene: ui.Scene<Msg>, mut app: App) -> bool needs { ui.WindowHost } {
+    let kind = scene.step_host_with(app, mut window, draw)
+    if !(kind is .Idle) { let _ = window.present(mut scene, kind, scene.wants_frame()) }
+    // On the stack, because this runs many times a second.
+    let events: [ui.engine.HostEvent; 16] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 16]
+    let is_open = window.poll_inputs_with(wait_ms, mut events, mut scene, mut app, ui.OutlineText { advance: 8.5 }, draw, update)
+    for event in events {
+        if event.kind == ui.engine.EV_QUIT && (event.mods & ui.QUIT_APP) != 0u32 { app.is_quitting = true }
+        if event.kind == ui.EV_REOPEN { app.asked.push(.Open) }
+    }
+    is_open
+}
+
+fn run() needs { PowerSys, TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    let app = App { session: Session { settings: load_settings() } }
+    refresh(mut app)
+    while !app.is_quitting {
+        run_window(mut app)
+        // Without a tray, nothing else would lead back to the app.
+        while !app.is_quitting && app.has_tray {
+            let is_opening = answer(mut app, TraySys.wait(app.session.wait_ms(now_ms())))
+            refresh(mut app)
+            if is_opening { break }
+        }
+        if !app.has_tray { break }
+    }
+    let _ = PowerSys.hold(HOLD_NOTHING)
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    provide { PowerSys, TraySys, ui.WindowHost } {
+        if !args.is_empty() && args[0] == GUARD_COMMAND { PowerSys.guard(); return 0 }
+        let opened = TraySys.open()
+        if opened == HAS_NO_DESKTOP { std.sys.Stdio.eprintln("Hemowake needs a desktop."); return 1 }
+        if opened != IS_RUNNING { run() }
+    }
+    0
+}

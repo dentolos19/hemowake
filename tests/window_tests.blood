@@ -1,0 +1,136 @@
+namespace hemowake
+
+const CELLS: [str; 5] = ["stage", "middle", "deck", "inset", "cells"]
+
+fn show(mut scene: ui.Scene<Msg>, mut window: ui.Window, app: App) needs { ui.WindowHost } {
+    scene.invalidate()
+    let kind = scene.step_host_with(app, mut window, draw)
+    if !(kind is .Idle) { let _ = window.present_offscreen(mut scene, kind, false) }
+}
+
+/// Where something in the deck is, by the keys that lead to it.
+fn cell_at(scene: ui.Scene<Msg>, path: [str]) -> Option<ui.Rect> {
+    let id = ui.key("root")
+    for name in CELLS { id = id.child(name) }
+    for name in path { id = id.child(name) }
+    scene.rect_of(id)
+}
+
+fn press(mut scene: ui.Scene<Msg>, mut app: App, x: f32, y: f32) needs { ui.WindowHost } {
+    scene.input_with(mut app, .Down { x, y }, draw, update)
+    scene.input_with(mut app, .Up { x, y }, draw, update)
+}
+
+test "every cell of the window asks for what it says" {
+    provide { ui.WindowHost, std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Test } {
+        let app = App { has_tray: true }
+        let window = ui.Window.open(WINDOW_WIDTH, WINDOW_HEIGHT, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(WINDOW_WIDTH, WINDOW_HEIGHT)
+        show(mut scene, mut window, app)
+        for (key, action) in [("awake", Action.Toggle), ("lock", Action.Lock)] {
+            let .Some(at) = cell_at(scene, [key.clone()]) else { assert false; return }
+            press(mut scene, mut app, at.x + at.w - 40.0, at.y + at.h / 2.0)
+            assert app.asked.len() == 1 && app.asked[0] == action
+            app.asked.clear()
+        }
+        let .Some(at) = cell_at(scene, ["battery", "choices"]) else { assert false; return }
+        let width = at.w / CUTOFFS.len().to_f32()
+        for i in 0..CUTOFFS.len() {
+            press(mut scene, mut app, at.x + width * (i.to_f32() + 0.5), at.y + at.h / 2.0)
+            assert app.asked.len() == 1 && app.asked[0] == Action.Cutoff(CUTOFFS[i].1)
+            app.asked.clear()
+        }
+        let .Some(knob) = cell_at(scene, ["time", "switch"]) else { assert false; return }
+        press(mut scene, mut app, knob.x + knob.w - 10.0, knob.y + knob.h / 2.0)
+        // Beside the numbers.
+        press(mut scene, mut app, at.x + 4.0, knob.y + knob.h / 2.0)
+        assert app.asked.len() == 1 && app.asked[0] == Action.Timer
+        window.close()
+    }
+}
+
+test "the switch of the window is off and stays off with a low battery" {
+    provide { ui.WindowHost } {
+        let app = App {}
+        app.session.observe(0, false, 5)
+        let window = ui.Window.open(WINDOW_WIDTH, WINDOW_HEIGHT, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(WINDOW_WIDTH, WINDOW_HEIGHT)
+        show(mut scene, mut window, app)
+        let .Some(at) = cell_at(scene, ["awake"]) else { assert false; return }
+        press(mut scene, mut app, at.x + 40.0, at.y + at.h / 2.0)
+        assert app.asked.is_empty() && app.about_switch().contains("5%")
+        window.close()
+    }
+}
+
+test "the title bar moves and closes the window only where the desktop leaves that to it" {
+    provide { ui.WindowHost } {
+        for has_own_frame in [true, false] {
+            let app = App { has_own_frame }
+            let window = ui.Window.open(WINDOW_WIDTH, WINDOW_HEIGHT, "", .Dark, ui.SurfaceMode.Headless {})
+            let scene = ui.Scene.new<Msg>(WINDOW_WIDTH, WINDOW_HEIGHT)
+            show(mut scene, mut window, app)
+            press(mut scene, mut app, 300.0, 26.0)
+            assert (app.frame_act is .Some(act) && act == FRAME_MOVE) == has_own_frame
+            app.frame_act = .None
+            press(mut scene, mut app, WINDOW_WIDTH - 28.0, 26.0)
+            assert app.is_closing == has_own_frame && app.frame_act is .None
+            window.close()
+        }
+    }
+}
+
+test "what the menu and the window ask for is done once, and the choices are saved" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/home/me/.config")
+        let app = App {}
+        // The timer in the menu, and the switch and the lock in the window.
+        app.asked.push(.Toggle)
+        app.asked.push(.Lock)
+        assert !answer(mut app, 1)
+        assert app.asked.is_empty() && app.session.is_on && app.session.ends_at is .Some(_)
+        assert load_settings().is_timed && !load_settings().is_locking
+        assert !answer(mut app, NOTHING) && app.session.is_on
+        // Opening the app again, and its line in the menu.
+        assert answer(mut app, OPENED) && answer(mut app, 11) && !app.is_quitting
+        assert !answer(mut app, 12) && app.is_quitting
+    }
+}
+
+/// Types `text` into a part of the timer, and returns what it asks for.
+fn typed(mut app: App, is_hours: bool, text: str) -> Vec<Action> {
+    for event in [ui.kit.NumberInput.Event.Text(text.clone()), ui.kit.NumberInput.Event.Commit] {
+        if is_hours { app.edit_hours(event.clone()) } else { app.edit_minutes(event.clone()) }
+    }
+    std.mem.take(mut app.asked)
+}
+
+test "the time is what the user types, and only whole numbers count" {
+    let app = App {}
+    app.session.settings.minutes = 90
+    assert typed(mut app, true, "2") == [Action.Time(150)] && typed(mut app, false, "5") == [Action.Time(65)]
+    // More minutes than an hour has.
+    assert typed(mut app, false, "90") == [Action.Time(150)]
+    for wrong in ["", "x", "1.5", "-1", "24"] { assert typed(mut app, true, wrong).is_empty() && app.about_time().contains("whole numbers") }
+    // Closing the window takes what counts, and forgets the rest.
+    app.edit_minutes(.Text("45"))
+    app.end_edits()
+    assert app.asked == [Action.Time(105)] && !app.hours.is_editing() && !app.about_time().contains("whole numbers")
+}
+
+test "a click and keys change the hours" {
+    provide { ui.WindowHost } {
+        let app = App {}
+        let window = ui.Window.open(WINDOW_WIDTH, WINDOW_HEIGHT, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(WINDOW_WIDTH, WINDOW_HEIGHT)
+        show(mut scene, mut window, app)
+        let .Some(at) = cell_at(scene, ["time", "hours"]) else { assert false; return }
+        press(mut scene, mut app, at.x + at.w / 2.0, at.y + at.h / 2.0)
+        scene.input_with(mut app, .Key { key: .Up, mods: ui.Mods {} }, draw, update)
+        show(mut scene, mut window, app)
+        scene.input_with(mut app, .Key { key: .Enter, mods: ui.Mods {} }, draw, update)
+        assert app.asked == [Action.Time(120)]
+        window.close()
+    }
+}

@@ -1,0 +1,35 @@
+/// What the user can change, kept in one file between launches.
+namespace hemowake
+
+const SETTINGS_FILE: str = "settings.json"
+
+@derive(std.Json, Copy)
+struct Settings {
+    /// How long the computer stays awake with a timer, in minutes.
+    minutes: i64 = 60
+    /// Whether it turns off after that.
+    is_timed: bool = false
+    /// Whether the screen locks when the lid closes.
+    is_locking: bool = true
+    /// The charge in percent that turns Hemowake off, or 0 for none.
+    cutoff: i32 = 10
+}
+
+fn settings_folder() -> Option<str> needs { std.sys.Env } {
+    let .Some(folder) = std.sys.config_dir() else { return .None }
+    .Some(std.path.join(folder, "hemowake"))
+}
+
+/// The saved settings, or the defaults when there are none that can be read.
+fn load_settings() -> Settings needs { std.sys.Env, std.sys.Fs } {
+    let .Some(folder) = settings_folder() else { return Settings {} }
+    try { std.json.decode<Settings>(std.sys.Fs.read_text(std.path.join(folder, SETTINGS_FILE))?)? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => Settings {}
+    }
+}
+
+fn save_settings(settings: Settings) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(folder) = settings_folder() else { return }
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write_atomic(std.path.join(folder, SETTINGS_FILE), std.json.encode(settings))?
+}

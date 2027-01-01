@@ -1,0 +1,21 @@
+/// What keeps the computer awake.
+namespace hemowake
+
+/// Implemented in `native`, once for each system.
+pub extern service PowerSys {
+    fn hold(level: i32) -> i32 = "hemowake_power_hold"
+    fn is_shut() -> i32 = "hemowake_power_is_shut"
+    fn battery() -> i32 = "hemowake_power_battery"
+    fn shut(is_locking: i32) = "hemowake_power_shut"
+    fn guard() = "hemowake_power_guard"
+}
+
+/// Brings the system in line with the session, and turns that off when the system refuses.
+fn keep_awake(mut s: Session, now: i64) needs { PowerSys } {
+    let is_just_shut = s.observe(now, PowerSys.is_shut() != 0, PowerSys.battery())
+    if PowerSys.hold(s.hold_level()) == 0 && s.is_on {
+        s.refuse()
+        let _ = PowerSys.hold(HOLD_NOTHING)
+    }
+    if s.is_on && is_just_shut { PowerSys.shut(if s.settings.is_locking { 1 } else { 0 }) }
+}

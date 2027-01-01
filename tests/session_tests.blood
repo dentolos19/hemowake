@@ -1,0 +1,117 @@
+namespace hemowake
+
+const HOUR_MS: i64 = 3600000
+
+fn lines(s: Session, until: str) -> Vec<str> { menu_text(s.menu(until)).lines() }
+
+test "the switch turns it on without an end, and off again" {
+    let s = Session {}
+    assert s.hold_level() == HOLD_NOTHING && s.wait_ms(0) == -1
+    s.choose(.Toggle, 0)
+    assert s.is_on && s.ends_at is .None && s.hold_level() == HOLD_SCREEN
+    assert !s.observe(1000 * HOUR_MS, false, -1) && s.is_on
+    s.choose(.Toggle, 0)
+    assert !s.is_on && s.hold_level() == HOLD_NOTHING
+}
+
+test "a timer counts from when it is turned on, and ends on time" {
+    let s = Session {}
+    s.choose(.Time(60), 0)
+    assert !s.is_on && s.settings.is_timed
+    s.choose(.Toggle, 0)
+    assert s.is_on && s.ends_at == .Some(HOUR_MS)
+    // It is checked often, and never later than its end.
+    assert s.wait_ms(0) == 30000 && s.wait_ms(HOUR_MS - 5) == 5 && s.wait_ms(HOUR_MS + 5) == 0
+    s.observe(HOUR_MS - 1, false, -1)
+    assert s.is_on
+    s.observe(HOUR_MS, false, -1)
+    assert !s.is_on && s.ends_at is .None
+    // The switch uses the same time again.
+    s.choose(.Toggle, HOUR_MS)
+    assert s.ends_at == .Some(2 * HOUR_MS)
+}
+
+test "a new time starts over, and the timer can go without turning it off" {
+    let s = Session {}
+    s.choose(.Toggle, 0)
+    s.choose(.Time(30), 0)
+    assert s.ends_at == .Some(HOUR_MS / 2)
+    s.choose(.Time(120), HOUR_MS)
+    assert s.ends_at == .Some(3 * HOUR_MS)
+    s.choose(.Timer, HOUR_MS)
+    assert s.is_on && s.ends_at is .None && s.settings.minutes == 120
+    s.choose(.Timer, 2 * HOUR_MS)
+    assert s.ends_at == .Some(4 * HOUR_MS)
+    // No time at all, and more than a day.
+    s.choose(.Time(0), 0)
+    assert s.settings.minutes == 1
+    s.choose(.Time(5000), 0)
+    assert s.settings.minutes == MAX_MINUTES
+}
+
+test "a low battery turns it off unless the charger is in or the user does not want that" {
+    let s = Session {}
+    s.choose(.Toggle, 0)
+    s.observe(0, false, 11)
+    assert s.is_on
+    s.observe(0, false, 10)
+    assert !s.is_on && lines(s, "")[0] == "0~Keep Awake (Battery Is Low)"
+    // The charger is in.
+    s.observe(0, false, -1)
+    s.choose(.Toggle, 0)
+    s.observe(0, false, -1)
+    assert s.is_on
+    s.choose(.Cutoff(0), 0)
+    s.observe(0, false, 1)
+    assert s.is_on
+}
+
+test "a shut lid lets go of the screen and is told once" {
+    let s = Session {}
+    s.choose(.Toggle, 0)
+    assert s.observe(0, true, -1) && s.hold_level() == HOLD_SYSTEM
+    assert !s.observe(0, true, -1)
+    assert !s.observe(0, false, -1) && s.hold_level() == HOLD_SCREEN
+    assert s.observe(0, true, -1)
+    // Nothing locks when it ends at the same moment, because the computer sleeps.
+    s = Session {}
+    s.choose(.Time(60), 0)
+    s.choose(.Toggle, 0)
+    assert !s.observe(HOUR_MS, true, -1)
+}
+
+test "the menu shows what is chosen" {
+    let s = Session {}
+    let menu = lines(s, "")
+    assert menu[0] == "0oKeep Awake" && menu[1] == "0oTurn Off After 1 Hour" && menu[2] == "0-" && menu[3] == "0xLock When Lid Closes"
+    assert menu[4] == "0 Turn Off at Low Battery" && menu[7] == "1x10%" && menu[11] == "0 Show Hemowake" && menu[12] == "0 Quit Hemowake"
+    s.choose(.Time(90), 0)
+    s.choose(.Toggle, 0)
+    s.choose(.Lock, 0)
+    let changed = lines(s, "14:30")
+    assert changed[0] == "0xKeep Awake Until 14:30" && changed[1] == "0xTurn Off After 1 Hour 30 Minutes" && changed[3] == "0oLock When Lid Closes"
+    assert length_text(1) == "1 Minute" && length_text(61) == "1 Hour 1 Minute" && length_text(120) == "2 Hours"
+}
+
+test "a refusal shows in the menu until the next try" {
+    let s = Session {}
+    s.choose(.Toggle, 0)
+    s.refuse()
+    assert !s.is_on && s.ends_at is .None && lines(s, "")[0] == "0oKeep Awake (Refused by the System)"
+    s.choose(.Toggle, 0)
+    assert s.is_on && !s.is_refused
+}
+
+test "settings survive a launch, and broken ones are replaced" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/home/me/.config")
+        assert load_settings().cutoff == 10 && load_settings().is_locking
+        save_settings(Settings { minutes: 120, is_timed: true, is_locking: false, cutoff: 0 })?
+        let found = load_settings()
+        assert found.minutes == 120 && found.is_timed && !found.is_locking && found.cutoff == 0
+        let .Some(folder) = settings_folder() else { assert false; return }
+        std.sys.write_text(std.path.join(folder, SETTINGS_FILE), "{ broken")?
+        assert load_settings().cutoff == 10
+    }
+}

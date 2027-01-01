@@ -1,0 +1,106 @@
+/// The colors and small parts of the window. They follow Snapfang, with red in the place of its orange.
+namespace hemowake
+
+/// Behind everything, the surfaces on it, and what sits on them. Each is `0xRRGGBB`.
+const WELL: u32 = 0x0f1012u32
+const CHASSIS: u32 = 0x17181bu32
+const RAISED: u32 = 0x222429u32
+const HAIRLINE: u32 = 0x2e3138u32
+const EDGE: u32 = 0x3e424cu32
+const INK: u32 = 0xf2f3f5u32
+const MUTED: u32 = 0x8e939eu32
+/// Only for what is chosen or on.
+const BLOOD: u32 = 0xe5383bu32
+/// The same for words, which would be too dark to read in that.
+const BLUSH: u32 = 0xffa3a5u32
+
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+/// The surfaces, lit by some red.
+fn glow(amount: f32) -> ui.Color { ui.Color.over_srgb(rgb(CHASSIS), rgb(BLOOD), amount) }
+
+fn text_style(size: f32, face: u8, ink: u32) -> ui.Style { ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(ink)) } }
+
+/// The four corners of a viewfinder around `size`.
+fn brackets<Msg>(mut v: ui.View<Msg>, size: ui.Size, ink: ui.Color) {
+    let arm: f32 = 16.0
+    let stroke = ui.canvas.StrokeStyle { width: 3.0, ink, caps: ui.CAP_ROUND }
+    v.canvas("brackets", size) { mut c, _ =>
+        for (x, dx) in [(0.0f32, arm), (size.w, -arm)] {
+            for (y, dy) in [(0.0f32, arm), (size.h, -arm)] {
+                let corner = ui.canvas.Pt.new(x, y)
+                c.line(corner, ui.canvas.Pt.new(x + dx, y), stroke)
+                c.line(corner, ui.canvas.Pt.new(x, y + dy), stroke)
+            }
+        }
+    }
+    v.decorative()
+}
+
+const DOT_GAP: f32 = 16.0
+
+/// Faint dots behind everything, one dashed line for each row of them.
+fn dots<Msg>(mut v: ui.View<Msg>, size: ui.Size) {
+    let stroke = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.09), dash_period: DOT_GAP, dash_duty: 1.0 / DOT_GAP, caps: ui.CAP_DASH }
+    v.canvas("dots", size) { mut c, _ =>
+        for i in 1..(size.h / DOT_GAP).to_u64() + 1 {
+            let y = i.to_f32() * DOT_GAP
+            c.line(ui.canvas.Pt.new(DOT_GAP, y), ui.canvas.Pt.new(size.w, y), stroke)
+        }
+    }
+    v.decorative()
+}
+
+/// The drop of the logo and the tray, full while the computer stays awake.
+fn drop<Msg>(mut v: ui.View<Msg>, side: f32, is_full: bool) {
+    let ink = rgb(if is_full { BLOOD } else { MUTED })
+    v.canvas("drop", ui.Size { w: side, h: side }) { mut c, _ =>
+        let scale = side / 16.0
+        let (tip, middle) = (ui.canvas.Pt.new(8.0 * scale, 1.8 * scale), ui.canvas.Pt.new(8.0 * scale, 9.8 * scale))
+        let (left, right) = (ui.canvas.Pt.new(4.35 * scale, 7.4 * scale), ui.canvas.Pt.new(11.65 * scale, 7.4 * scale))
+        let stroke = ui.canvas.StrokeStyle { width: 1.5 * scale, ink, caps: ui.CAP_ROUND }
+        c.line(tip, left, stroke)
+        c.line(tip, right, stroke)
+        // From one side to the other below the middle, where the round part has a radius of 4.37.
+        c.arc(middle, 4.37 * scale, -0.58, 3.72, stroke)
+        if is_full {
+            c.tri_solid(tip, left, right, ink, 0u32)
+            c.line(middle, middle, ui.canvas.StrokeStyle { width: 8.8 * scale, ink, caps: ui.CAP_ROUND })
+        }
+    }
+    v.decorative()
+}
+
+fn switch_knob<Msg>(mut v: ui.View<Msg>, is_on: bool) {
+    let track = v.style(ui.Style { bg: .Some(rgb(if is_on { BLOOD } else { EDGE })), radius: 10.0 })
+    v.row("track", ui.Box { style: track, align: .Center, justify: if is_on { .End } else { .Start }, pad: ui.Insets.all(2.0), ..ui.Box.fixed(36.0, 20.0) }) { mut v =>
+        v.rect("knob", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(INK)), radius: 8.0 }), ..ui.Box.fixed(16.0, 16.0) })
+    }
+}
+
+/// One of several things to choose from, as wide as the others beside it.
+fn choice<Msg>(mut v: ui.View<Msg>, i: u64, label: str, is_picked: bool, move msg: Msg) {
+    let (bg, hover, ink, border) = if is_picked { (glow(0.18), glow(0.24), BLUSH, glow(0.5)) } else { (rgb(RAISED), rgb(HAIRLINE), INK, rgb(HAIRLINE)) }
+    let style = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(hover), radius: 8.0, border_w: 1.0, border: .Some(border) })
+    v.row_ix(i, ui.Box { style, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.text("label", label, v.style(text_style(12.5, ui.FACE_MEDIUM, ink)))
+    }
+    v.on_click(move msg)
+    v.describe_radio(is_picked)
+    v.describe_label(label)
+}
+
+/// A button of the title bar, drawn on a grid of 16 by 16.
+fn frame_button<Msg>(mut v: ui.View<Msg>, label: str, lines: [(f32, f32, f32, f32)], move msg: Msg) {
+    let style = v.style(ui.Style { hover_bg: .Some(rgb(RAISED)), radius: 8.0 })
+    v.row(label, ui.Box { style, align: .Center, justify: .Center, ..ui.Box.fixed(32.0, 32.0) }) { mut v =>
+        v.canvas("icon", ui.Size { w: 16.0, h: 16.0 }) { mut c, _ =>
+            for (x, y, to_x, to_y) in lines {
+                c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(to_x, to_y), ui.canvas.StrokeStyle { width: 1.6, ink: rgb(MUTED), caps: ui.CAP_ROUND })
+            }
+        }
+        v.decorative()
+    }
+    v.on_click(move msg)
+    v.describe_label(label)
+}

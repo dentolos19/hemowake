@@ -1,0 +1,25 @@
+Package {
+    name: "hemowake"
+    version: "0.1.0"
+    entry: "hemowake.main"
+    toolchain: "0.0.30"
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+    ffi: Ffi {
+        symbols: ["hemowake_*"]
+        common: Link { include_dirs: ["native"] }
+        macos: Link {
+            c_sources: ["native/power_mac.m", "native/tray_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "CoreGraphics", "Foundation", "IOKit"]
+        }
+        linux: Link {
+            c_sources: ["native/frame_linux.c", "native/power_linux.c", "native/tray_linux.c"]
+            c_flags: [
+                "-std=c23", "-Wall", "-Wextra", "-I/usr/include/dbus-1.0",
+                "-I/usr/lib/x86_64-linux-gnu/dbus-1.0/include", "-I/usr/lib/aarch64-linux-gnu/dbus-1.0/include",
+                "-I/usr/lib/dbus-1.0/include",
+            ]
+            libs: ["optional=dbus-1"]
+        }
+    }
+}

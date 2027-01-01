@@ -1,0 +1,242 @@
+/// The window: the switch, and everything that the menu of the tray has as well.
+namespace hemowake
+
+const WINDOW_WIDTH: f32 = 640.0
+const WINDOW_HEIGHT: f32 = 536.0
+const MIN_WIDTH: f32 = 600.0
+const BAR_HEIGHT: f32 = 52.0
+/// macOS draws its window buttons over the bar.
+const WINDOW_BUTTONS: f32 = 92.0
+const DECK_WIDTH: f32 = 568.0
+const SWITCH_HEIGHT: f32 = 100.0
+const CHOICE_HEIGHT: f32 = 96.0
+const ROW_HEIGHT: f32 = 72.0
+const DECK_HEIGHT: f32 = SWITCH_HEIGHT + CHOICE_HEIGHT + ROW_HEIGHT * 2.0 + 5.0
+
+/// What the title bar does, as `TraySys.frame_act` numbers it.
+const FRAME_MOVE: i32 = 0
+const FRAME_MINIMIZE: i32 = 1
+
+/// All that the window shows, and what the user did in it since the last turn.
+struct App {
+    session: Session = Session {}
+    /// The time of day when it turns off, or nothing.
+    until: str = ""
+    /// What went wrong outside the session.
+    notice: str = ""
+    has_tray: bool = false
+    /// Whether the desktop leaves the title bar to the window.
+    has_own_frame: bool = false
+    asked: Vec<Action> = []
+    /// What is typed into the two parts of the timer, until it counts.
+    hours: ui.kit.NumberInput = ui.kit.NumberInput.new()
+    minutes: ui.kit.NumberInput = ui.kit.NumberInput.new()
+    frame_act: Option<i32> = .None
+    is_closing: bool = false
+    is_quitting: bool = false
+}
+
+enum Msg {
+    Do(Action)
+    Hours(ui.kit.NumberInput.Event)
+    Minutes(ui.kit.NumberInput.Event)
+    Frame(i32)
+    Close
+}
+
+fn update(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Do(action) => app.asked.push(action)
+        .Hours(event) => app.edit_hours(move event)
+        .Minutes(event) => app.edit_minutes(move event)
+        .Frame(act) => { app.frame_act = .Some(act) }
+        .Close => { app.is_closing = true }
+    }
+    move cmds
+}
+
+/// What one part of the timer takes. Minutes past the hour are fine, and become hours.
+fn whole_number(max: i64) -> ui.kit.NumberInput.Spec { ui.kit.NumberInput.Spec { min: .Some(0.0), max: .Some(max.to_f64()), decimals: 0u8 } }
+
+fn App.edit_hours(mut app: App, move event: ui.kit.NumberInput.Event) {
+    let minutes = app.session.settings.minutes
+    if app.hours.apply(move event, (minutes / 60).to_f64(), whole_number(MAX_MINUTES / 60)) is .Commit { after, .. } {
+        app.asked.push(.Time(after.to_i64() * 60 + minutes % 60))
+    }
+}
+
+fn App.edit_minutes(mut app: App, move event: ui.kit.NumberInput.Event) {
+    let minutes = app.session.settings.minutes
+    if app.minutes.apply(move event, (minutes % 60).to_f64(), whole_number(MAX_MINUTES)) is .Commit { after, .. } {
+        app.asked.push(.Time(minutes / 60 * 60 + after.to_i64()))
+    }
+}
+
+/// Takes what is still being typed when the window closes, and forgets what is no number.
+fn App.end_edits(mut app: App) {
+    app.edit_hours(.Commit)
+    app.edit_minutes(.Commit)
+    let _ = app.hours.reconcile(.None)
+    let _ = app.minutes.reconcile(.None)
+}
+
+/// What the user knows the tray as.
+fn tray_name() -> str { if std.os.target() is .MacOs { "menu bar" } else { "system tray" } }
+
+/// What the switch means right now.
+fn App.about_switch(app: App) -> str {
+    let s = app.session
+    if s.is_on { return if app.until.is_empty() { "Stays awake, also with the lid closed." } else { "Stays awake until ${app.until}, also with the lid closed." } }
+    if s.is_battery_low() { return "The battery is at ${s.battery}%. Connect the charger, or change when it turns off." }
+    if s.is_refused { return "Your system did not allow it. Try again." }
+    "Your computer sleeps as usual."
+}
+
+/// What the timer does right now, or what is wrong with what was typed.
+fn App.about_time(app: App) -> str {
+    if app.hours.error() is .Some(_) || app.minutes.error() is .Some(_) { return "Enter whole numbers, up to 23 hours and 59 minutes." }
+    if !app.session.settings.is_timed { return "Stays awake until you turn it off." }
+    if app.session.is_on { "A new time starts over from now." } else { "Counts from when you turn it on." }
+}
+
+fn App.about_battery(app: App) -> str { if app.session.battery < 0 { "Only counts without the charger." } else { "The battery is at ${app.session.battery}%." } }
+
+/// What closing the window does.
+fn App.tip(app: App) -> str {
+    if app.has_tray { return "Closing this window keeps Hemowake in the ${tray_name()}." }
+    "Without a tray, closing this window quits. GNOME needs the AppIndicator extension."
+}
+
+fn draw(app: App, mut v: ui.View<Msg>) {
+    let window = v.vp()
+    v.col("root", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(WELL)) }), w: .Fill, h: .Fill }) { mut v =>
+        let pad = ui.Insets { left: if std.os.target() is .MacOs { WINDOW_BUTTONS } else { 16.0 }, top: 0.0, right: 12.0, bottom: 0.0 }
+        v.row("bar", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(CHASSIS)) }), h: .Fixed { pt: BAR_HEIGHT }, gap: 8.0, align: .Center, pad }) { mut v => top_bar(app, mut v) }
+        v.rect("under", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) }), h: .Fixed { pt: 1.0 } })
+        v.stack("stage", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fill }) { mut v =>
+            dots(mut v, window)
+            v.col("middle", ui.Box { h: .Fill, gap: 16.0, align: .Center, justify: .Center }) { mut v =>
+                deck(app, mut v)
+                // Dots between the words would read as periods.
+                v.row("tip", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(WELL)) }), w: .Hug, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                    v.text("text", app.tip(), v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
+                }
+            }
+        }
+    }
+    if app.has_own_frame {
+        v.on_input { move e =>
+            if e.kind is .Down { button, .. } && button is .Left && e.rect.y + e.y < BAR_HEIGHT { .Send(.Frame(FRAME_MOVE)) } else { .Pass }
+        }
+    }
+}
+
+fn top_bar(app: App, mut v: ui.View<Msg>) {
+    v.text("name", "Hemowake", v.style(text_style(13.5, ui.FACE_SEMIBOLD, INK)))
+    v.row("readout", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+        if app.notice.is_empty() { return }
+        v.text("notice", app.notice, v.style(text_style(12.0, ui.FACE_MEDIUM, BLUSH)))
+        v.describe_live_polite()
+    }
+    if app.has_own_frame {
+        frame_button(mut v, "Minimize", [(3.5, 11.5, 12.5, 11.5)], .Frame(FRAME_MINIMIZE))
+        frame_button(mut v, "Close", [(4.0, 4.0, 12.0, 12.0), (12.0, 4.0, 4.0, 12.0)], .Close)
+    }
+}
+
+/// The cells between the corners of a viewfinder, which light up while the computer stays awake.
+fn deck(app: App, mut v: ui.View<Msg>) {
+    let s = app.session
+    let size = ui.Size { w: DECK_WIDTH, h: DECK_HEIGHT + 28.0 }
+    v.stack("deck", ui.Box.fixed(size.w, size.h)) { mut v =>
+        brackets(mut v, size, rgb(if s.is_on { BLOOD } else { EDGE }))
+        v.col("inset", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
+            let lines = v.style(ui.Style { bg: .Some(rgb(HAIRLINE)), radius: 8.0, border_w: 1.0, border: .Some(rgb(HAIRLINE)), clip_children: true })
+            v.col("cells", ui.Box { style: lines, h: .Fill, gap: 1.0, pad: ui.Insets.all(1.0) }) { mut v =>
+                main_switch(app, mut v)
+                timer(app, mut v)
+                cell(mut v, "battery", CHOICE_HEIGHT) { mut v =>
+                    labels(mut v, "Turn off at low battery", app.about_battery())
+                    v.row("choices", ui.Box { gap: 6.0 }) { mut v =>
+                        for i in 0..CUTOFFS.len() { choice(mut v, i, CUTOFFS[i].0, s.settings.cutoff == CUTOFFS[i].1, .Do(.Cutoff(CUTOFFS[i].1))) }
+                    }
+                    v.describe_label("Turn off at low battery")
+                }
+                let about = if s.settings.is_locking { "Your work goes on behind the lock." } else { "The screen turns off, and your system decides when it locks." }
+                switch_cell(mut v, "lock", ROW_HEIGHT, s.settings.is_locking, "Lock when the lid closes", .Some(.Lock)) { mut v => stacked(mut v, "Lock when the lid closes", about, 13.0) }
+            }
+        }
+    }
+}
+
+fn main_switch(app: App, mut v: ui.View<Msg>) {
+    let s = app.session
+    let action: Option<Action> = if !s.is_on && s.is_battery_low() { .None } else { .Some(.Toggle) }
+    switch_cell(mut v, "awake", SWITCH_HEIGHT, s.is_on, "Keep awake", action) { mut v =>
+        v.row("about", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+            drop(mut v, 44.0, s.is_on)
+            stacked(mut v, "Keep awake", app.about_switch(), 17.0)
+        }
+    }
+}
+
+fn timer(app: App, mut v: ui.View<Msg>) {
+    let settings = app.session.settings
+    let style = v.style(ui.Style { bg: .Some(rgb(CHASSIS)) })
+    v.row("time", ui.Box { style, h: .Fixed { pt: ROW_HEIGHT }, gap: 8.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+        stacked(mut v, "Turn off after", app.about_time(), 13.0)
+        number(mut v, "hours", "Hours until it turns off", app.hours, settings.minutes / 60, MAX_MINUTES / 60) { move event => .Hours(move event) }
+        v.text("h", "h", v.style(text_style(12.5, ui.FACE_REGULAR, MUTED)))
+        number(mut v, "minutes", "Minutes until it turns off", app.minutes, settings.minutes % 60, MAX_MINUTES) { move event => .Minutes(move event) }
+        v.text("min", "min", v.style(text_style(12.5, ui.FACE_REGULAR, MUTED)))
+        // Apart from the numbers, so that a click beside them does not turn it on or off.
+        v.row("switch", ui.Box { w: .Fixed { pt: 44.0 }, h: .Fill, align: .Center, justify: .End }) { mut v => switch_knob(mut v, settings.is_timed) }
+        v.describe_switch(settings.is_timed)
+        v.describe_label("Turn off after a time")
+        v.on_click(.Do(.Timer))
+    }
+}
+
+/// A small field for a whole number. The arrow keys change it too.
+fn number(mut v: ui.View<Msg>, key: str, label: str, input: ui.kit.NumberInput, value: i64, max: i64, send: (move ui.kit.NumberInput.Event) -> Msg) {
+    let border = if input.error() is .Some(_) { BLOOD } else if input.is_editing() { MUTED } else { EDGE }
+    let style = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 0.0), radius: 8.0, bg: .Some(rgb(RAISED)), border_w: 1.0, border: .Some(rgb(border)),
+        color: .Some(rgb(INK)), font: ui.Font.sized(13.0, ui.FACE_MEDIUM),
+    })
+    ui.kit.number_field(mut v, key, label, input, value.to_f64(), whole_number(max), ui.FieldSpec { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 32.0 }, style }, send)
+}
+
+fn cell(mut v: ui.View<Msg>, key: str, height: f32, body: |mut ui.View<Msg>| -> ()) {
+    let style = v.style(ui.Style { bg: .Some(rgb(CHASSIS)) })
+    v.col(key, ui.Box { style, h: .Fixed { pt: height }, gap: 12.0, justify: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => body(mut v) }
+}
+
+/// A cell that is one large switch. Without an `action` it is off and stays that way.
+fn switch_cell(mut v: ui.View<Msg>, key: str, height: f32, is_on: bool, label: str, action: Option<Action>, body: |mut ui.View<Msg>| -> ()) {
+    let style = v.style(ui.Style { bg: .Some(rgb(CHASSIS)), hover_bg: if action is .Some(_) { .Some(rgb(RAISED)) } else { .None } })
+    v.row(key, ui.Box { style, h: .Fixed { pt: height }, gap: 16.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+        body(mut v)
+        switch_knob(mut v, is_on)
+    }
+    v.describe_switch(is_on)
+    v.describe_label(label)
+    if action is .Some(asked) { v.on_click(.Do(asked)) } else { v.describe(ui.DISABLED, "") }
+}
+
+/// A label with a note at the other end of the row.
+fn labels(mut v: ui.View<Msg>, label: str, note: str) {
+    v.row("labels", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        v.text("label", label, v.style(text_style(13.0, ui.FACE_MEDIUM, INK)))
+        v.space()
+        if !note.is_empty() { v.text("note", note, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED))) }
+    }
+}
+
+/// A label with a note below it.
+fn stacked(mut v: ui.View<Msg>, label: str, note: str, size: f32) {
+    v.col("labels", ui.Box { gap: 4.0 }) { mut v =>
+        v.text("label", label, v.style(text_style(size, if size > 14.0 { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, INK)))
+        v.text("note", note, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
+    }
+}

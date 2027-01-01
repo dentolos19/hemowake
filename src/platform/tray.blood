@@ -1,0 +1,95 @@
+/// The icon in the tray or menu bar, and its menu.
+namespace hemowake
+
+/// Implemented in `native`, once for each system.
+pub extern service TraySys {
+    fn open() -> i32 = "hemowake_tray_open"
+    fn is_shown() -> i32 = "hemowake_tray_is_shown"
+    fn set(menu: [u8], is_awake: i32) = "hemowake_tray_set"
+    /// Both return a place in what `Session.menu` gave, or one of the codes below.
+    fn poll() -> i32 = "hemowake_tray_poll"
+    fn wait(ms: i32) -> i32 = "hemowake_tray_wait"
+    fn frame_is_own() -> i32 = "hemowake_frame_is_own"
+    fn frame_act(act: i32) = "hemowake_frame_act"
+}
+
+/// What `TraySys.open` returns when Hemowake already runs, and without a desktop.
+const IS_RUNNING: i32 = 0
+const HAS_NO_DESKTOP: i32 = -1
+
+/// What `TraySys.poll` returns when nothing happened, and when the user opened the app again.
+const NOTHING: i32 = -1
+const OPENED: i32 = -3
+
+const CUTOFFS: [(str, i32); 5] = [("Never", 0), ("5%", 5), ("10%", 10), ("20%", 20), ("30%", 30)]
+
+/// How an item looks, by the marks of `native/hemowake.h`.
+@derive(Copy, Eq)
+enum Mark { Plain, On, Off, Disabled, Separator }
+
+fn Mark.sign(mark: Mark) -> str {
+    match mark {
+        .Plain => " "
+        .On => "x"
+        .Off => "o"
+        .Disabled => "~"
+        .Separator => "-"
+    }
+}
+
+struct Item {
+    label: str = ""
+    mark: Mark = .Plain
+    action: Option<Action> = .None
+    /// Whether it is in the submenu of the last item that is not.
+    is_nested: bool = false
+}
+
+fn switch_mark(is_on: bool) -> Mark { if is_on { .On } else { .Off } }
+
+/// What the switch says. `until` is when it turns off.
+fn Session.switch_item(s: Session, until: str) -> Item {
+    let action: Option<Action> = .Some(.Toggle)
+    if s.is_on { return Item { label: if until.is_empty() { "Keep Awake" } else { "Keep Awake Until $until" }, mark: .On, action } }
+    if s.is_battery_low() { return Item { label: "Keep Awake (Battery Is Low)", mark: .Disabled } }
+    Item { label: if s.is_refused { "Keep Awake (Refused by the System)" } else { "Keep Awake" }, mark: .Off, action }
+}
+
+fn Session.menu(s: Session, until: str) -> Vec<Item> {
+    // The time itself is chosen in the window, because a menu cannot take text.
+    let items: Vec<Item> = [
+        s.switch_item(until),
+        Item { label: "Turn Off After ${length_text(s.settings.minutes)}", mark: switch_mark(s.settings.is_timed), action: .Some(.Timer) },
+    ]
+    items.push(Item { mark: .Separator })
+    items.push(Item { label: "Lock When Lid Closes", mark: switch_mark(s.settings.is_locking), action: .Some(.Lock) })
+    items.push(Item { label: "Turn Off at Low Battery" })
+    for (label, percent) in CUTOFFS {
+        items.push(Item { label: label.clone(), mark: switch_mark(s.settings.cutoff == percent), action: .Some(.Cutoff(percent)), is_nested: true })
+    }
+    items.push(Item { mark: .Separator })
+    items.push(Item { label: "Show Hemowake", action: .Some(.Open) })
+    items.push(Item { label: "Quit Hemowake", action: .Some(.Quit) })
+    move items
+}
+
+/// The menu as `TraySys.set` reads it.
+fn menu_text(items: [Item]) -> str {
+    std.text.join(["${if item.is_nested { "1" } else { "0" }}${item.mark.sign()}${item.label}" for item in items], "\n")
+}
+
+/// A length of time in words.
+fn length_text(minutes: i64) -> str {
+    let (hours, rest) = (minutes / 60, minutes % 60)
+    let parts: Vec<str> = []
+    if hours > 0 { parts.push(if hours == 1 { "1 Hour" } else { "$hours Hours" }) }
+    if rest > 0 { parts.push(if rest == 1 { "1 Minute" } else { "$rest Minutes" }) }
+    std.text.join(parts, " ")
+}
+
+/// The time of day at `ms`, or nothing when the time zone is unknown.
+fn clock_text(ms: i64) -> str needs { std.sys.Clock } {
+    let at = std.time.local(std.time.Timestamp { ns: ms * 1000000 }) catch { std.sys.IoError { .. } => return "" }
+    // Without the seconds.
+    "${at.time}"[0..5].clone()
+}

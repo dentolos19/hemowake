@@ -1,0 +1,102 @@
+/// When the computer stays awake, and when that ends.
+namespace hemowake
+
+const MINUTE_MS: i64 = 60000
+
+/// The longest timer. Below a day, the time of day is enough to say when it ends.
+const MAX_MINUTES: i64 = 1439
+
+/// How often the lid is held again, in case macOS took that back.
+const REFRESH_MS: i64 = 30000
+
+/// How much the system has to hold, as `PowerSys.hold` reads it.
+const HOLD_NOTHING: i32 = 0
+const HOLD_SYSTEM: i32 = 1
+const HOLD_SCREEN: i32 = 2
+
+@derive(Copy, Eq)
+enum Action {
+    Toggle
+    /// Whether it turns off by itself.
+    Timer
+    /// Minutes until it does.
+    Time(i64)
+    Lock
+    /// The charge in percent that turns it off, or 0 for none.
+    Cutoff(i32)
+    /// Shows the window.
+    Open
+    Quit
+}
+
+@derive(Copy)
+struct Session {
+    settings: Settings = Settings {}
+    is_on: bool = false
+    /// When it turns off, in milliseconds of the system clock.
+    ends_at: Option<i64> = .None
+    /// Whether the system refused the last time.
+    is_refused: bool = false
+    is_shut: bool = false
+    /// The charge in percent, or -1 when the computer does not run on its battery.
+    battery: i32 = -1
+}
+
+fn Session.is_battery_low(s: Session) -> bool { s.battery >= 0 && s.battery <= s.settings.cutoff }
+
+fn Session.turn_on(mut s: Session, now: i64) {
+    s.is_on = true
+    s.is_refused = false
+    s.ends_at = if s.settings.is_timed { .Some(now + s.settings.minutes * MINUTE_MS) } else { .None }
+}
+
+fn Session.turn_off(mut s: Session) {
+    s.is_on = false
+    s.ends_at = .None
+}
+
+/// Turns it off because the system does not let it stay on.
+fn Session.refuse(mut s: Session) {
+    s.turn_off()
+    s.is_refused = true
+}
+
+/// Does what was chosen, apart from `Open` and `Quit`.
+fn Session.choose(mut s: Session, action: Action, now: i64) {
+    match action {
+        .Toggle => if s.is_on { s.turn_off() } else { s.turn_on(now) }
+        .Timer => {
+            s.settings.is_timed = !s.settings.is_timed
+            if s.is_on { s.turn_on(now) }
+        }
+        .Time(minutes) => {
+            s.settings.minutes = std.num.clamp(minutes, 1, MAX_MINUTES)
+            s.settings.is_timed = true
+            if s.is_on { s.turn_on(now) }
+        }
+        .Lock => { s.settings.is_locking = !s.settings.is_locking }
+        .Cutoff(percent) => { s.settings.cutoff = percent }
+        .Open | .Quit => {}
+    }
+}
+
+/// Takes in the state of the computer, and ends when it is time. Returns whether the lid was just shut while on.
+fn Session.observe(mut s: Session, now: i64, is_shut: bool, battery: i32) -> bool {
+    let was_shut = s.is_shut
+    s.is_shut = is_shut
+    s.battery = battery
+    let is_over = if s.ends_at is .Some(end) { now >= end } else { false }
+    if is_over || s.is_battery_low() { s.turn_off() }
+    s.is_on && is_shut && !was_shut
+}
+
+fn Session.hold_level(s: Session) -> i32 {
+    if !s.is_on { HOLD_NOTHING } else if s.is_shut { HOLD_SYSTEM } else { HOLD_SCREEN }
+}
+
+/// How long nothing can happen by itself in milliseconds, or -1 for no end.
+fn Session.wait_ms(s: Session, now: i64) -> i32 {
+    if !s.is_on { return -1 }
+    let .Some(end) = s.ends_at else { return REFRESH_MS.to_i32() }
+    std.num.clamp(end - now, 0, REFRESH_MS).to_i32()
+}
